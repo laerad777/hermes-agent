@@ -503,6 +503,23 @@ class GatewayTurnMixin:
             # (#48031, #58403). See _CONVERSATION_SCOPED_STATE.
             self._clear_conversation_scope(session_key, reason="auto_reset")
             self._evict_cached_agent(session_key)
+            try:
+                from hermes_cli.lifecycle import invoke_hook
+                invoke_hook(
+                    "on_session_reset", session_id=session_entry.session_id,
+                    platform=source.platform.value if source.platform else "",
+                    reason=getattr(session_entry, "auto_reset_reason", None) or "idle",
+                    old_session_id=getattr(session_entry, "prev_session_id", None),
+                    new_session_id=session_entry.session_id,
+                    profile=getattr(source, "profile", None),
+                    route_profile=getattr(source, "profile", None),
+                    chat_id=getattr(source, "chat_id", None),
+                    chat_type=getattr(source, "chat_type", None),
+                    thread_id=getattr(source, "thread_id", None),
+                    parent_chat_id=getattr(source, "parent_chat_id", None),
+                )
+            except Exception:
+                logger.warning("Automatic reset observer failed", exc_info=True)
             session_entry.was_auto_reset = False
 
         _is_fresh_reset = getattr(session_entry, "is_fresh_reset", False)
@@ -1780,6 +1797,21 @@ class GatewayTurnMixin:
                 await asyncio.to_thread(
                     self._sync_telegram_topic_binding, source, session_entry, reason="compression-exhausted-reset",
                 )
+                try:
+                    from hermes_cli.lifecycle import invoke_hook
+                    invoke_hook(
+                        "on_session_reset", session_id=new_entry.session_id,
+                        platform=source.platform.value if source.platform else "",
+                        reason="compression_exhausted",
+                        old_session_id=getattr(new_entry, "prev_session_id", None),
+                        new_session_id=new_entry.session_id,
+                        profile=getattr(source, "profile", None) or "default",
+                        route_profile=getattr(source, "profile", None) or "default",
+                        chat_id=source.chat_id, chat_type=source.chat_type,
+                        thread_id=source.thread_id, parent_chat_id=source.parent_chat_id,
+                    )
+                except Exception:
+                    logger.warning("Compression-reset lifecycle hook failed", exc_info=True)
             response = (response or "") + (
                 "\n\n🔄 Session auto-reset — the conversation exceeded the maximum context size and "
                 "could not be compressed further. Your next message will start a fresh session."
@@ -2100,6 +2132,30 @@ class GatewayTurnMixin:
         )
         if message_text is None:
             return None, _session_env_tokens
+
+        # The turn has passed inbound preparation; observers may add a bounded
+        # one-shot context note without changing dispatch or the system prompt.
+        try:
+            from gateway.lifecycle_observer import observe_origin
+            origin = "normal"
+            if getattr(event, "internal", False):
+                origin = "internal_handoff"
+            elif getattr(event, "_hermes_startup_restore_replay", False) or getattr(
+                session_entry, "resume_pending", False
+            ):
+                origin = "resume"
+            elif history and isinstance(history[-1], dict) and history[-1].get("role") == "tool":
+                origin = "leftover_drain"
+            turn_sidecar_notes.extend(observe_origin(
+                self, source=source, session_key=session_key,
+                session_id=session_entry.session_id,
+                lineage_parent_session_id=getattr(session_entry, "prev_session_id", None),
+                run_generation=run_generation,
+                turn_id=str(getattr(event, "message_id", None) or f"generation:{run_generation}"),
+                origin=origin,
+            ))
+        except Exception:
+            logger.warning("Gateway turn-origin observer failed", exc_info=True)
 
         message_text, persist_user_message, persist_user_timestamp = (
             self._hmwa_apply_message_timestamp(event, message_text)
@@ -2672,7 +2728,7 @@ class GatewayTurnMixin:
     def _proxy_error_result(text: str) -> Dict[str, Any]:
         return {"final_response": text, "messages": [], "api_calls": 0, "tools": []}
 
-    def _proxy_stream_consumer(self, source: "SessionSource", event_message_id, _thread_metadata, _run_still_current):
+    def _proxy_stream_consumer(self, source: "SessionSource", event_message_id, _thread_metadata, _run_still_current, session_key=None, run_generation=None):
         """Platform stream consumer for the proxy path when streaming is enabled, else ``None``."""
         from gateway.run import _load_gateway_config, _platform_config_key
         _scfg = getattr(getattr(self, "config", None), "streaming", None)
@@ -2700,6 +2756,12 @@ class GatewayTurnMixin:
             return GatewayStreamConsumer(
                 adapter=_adapter, chat_id=source.chat_id, config=_consumer_cfg,
                 metadata=_thread_metadata, on_before_finalize=_pause_typing_before_finalize,
+                on_terminal_delivery=lambda result: __import__(
+                    "gateway.lifecycle_observer", fromlist=["observe_runner_delivery"]
+                ).observe_runner_delivery(
+                    self, result, source=source, session_key=session_key,
+                    run_generation=run_generation, turn_id=str(event_message_id or session_key),
+                ),
                 initial_reply_to_id=event_message_id, run_still_current=_run_still_current,
             )
         except Exception as _sc_err:
@@ -2770,7 +2832,8 @@ class GatewayTurnMixin:
         _thread_metadata: Optional[Dict[str, Any]] = self._thread_metadata_for_source(source, event_message_id)
         _stream_consumer = (
             None if scheduled_heartbeat
-            else self._proxy_stream_consumer(source, event_message_id, _thread_metadata, _run_still_current)
+            else self._proxy_stream_consumer(source, event_message_id, _thread_metadata, _run_still_current,
+                                             session_key, run_generation)
         )
         stream_task = asyncio.create_task(_stream_consumer.run()) if _stream_consumer else None
 
@@ -2890,6 +2953,26 @@ class GatewayTurnMixin:
     ) -> Dict[str, Any]:
         """Profile-scoping wrapper around ``_run_agent_inner`` (same keyword parameters; pass-through
         when multiplexing is off)."""
+        # Recursive queued/interrupt turns bypass normal inbound preparation.
+        # Observe them at admission, and stage their bounded context only once.
+        interrupt_depth = turn_kwargs.get("_interrupt_depth", 0)
+        session_key = turn_kwargs.get("session_key")
+        if interrupt_depth and session_key:
+            try:
+                from gateway.lifecycle_observer import observe_origin
+                entry = await asyncio.to_thread(getattr(self, "session_store").lookup_by_session_key, session_key)
+                notes = observe_origin(
+                    self, source=source, session_key=session_key,
+                    session_id=session_id,
+                    lineage_parent_session_id=getattr(entry, "prev_session_id", None),
+                    run_generation=turn_kwargs.get("run_generation"),
+                    turn_id=str(turn_kwargs.get("event_message_id") or f"queued:{interrupt_depth}"),
+                    origin="interrupt" if bool(getattr(source, "interrupted", False)) else "queued",
+                )
+                if notes:
+                    self._set_pending_turn_sidecar_notes(session_key, notes)
+            except Exception:
+                logger.warning("Queued turn-origin observer failed", exc_info=True)
         with self._profile_scope_for_source(source):
             return await self._run_agent_inner(message, context_prompt, history, source, session_id, **turn_kwargs)
 

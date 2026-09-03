@@ -212,7 +212,13 @@ class GatewaySessionCommandsMixin:
             from hermes_cli.lifecycle import invoke_hook as _invoke_hook
             _invoke_hook("on_session_reset", session_id=_new_sid, reason="new_session",
                          platform=source.platform.value if source.platform else "",
-                         old_session_id=_old_sid, new_session_id=_new_sid)
+                         old_session_id=_old_sid, new_session_id=_new_sid,
+                         profile=getattr(source, "profile", None),
+                         route_profile=getattr(source, "profile", None),
+                         chat_id=getattr(source, "chat_id", None),
+                         chat_type=getattr(source, "chat_type", None),
+                         thread_id=getattr(source, "thread_id", None),
+                         parent_chat_id=getattr(source, "parent_chat_id", None))
         except Exception:
             pass
         try:

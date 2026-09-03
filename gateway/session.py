@@ -1111,6 +1111,7 @@ class SessionStore(
                 session_key, old_entry, session_id, now,
                 display_name=display_name if display_name is not None else old_entry.display_name,
                 is_fresh_reset=True,
+                prev_session_id=old_entry.session_id,
             )
             db_create_kwargs = self._session_create_kwargs(
                 session_id=session_id, session_key=session_key, origin=old_entry.origin,

@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from gateway.platforms.base import BasePlatformAdapter as _BasePlatformAdapter
+from gateway.lifecycle_observer import DeliveryResult
 from gateway.platforms.base import _custom_unit_to_cp
 from gateway.config import (
     DEFAULT_STREAMING_EDIT_INTERVAL as _DEFAULT_STREAMING_EDIT_INTERVAL,
@@ -117,6 +118,7 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         metadata: Optional[dict] = None,
         on_new_message: Optional[callable] = None,
         on_before_finalize: Optional[Callable[[], Any]] = None,
+        on_terminal_delivery: Optional[Callable[[DeliveryResult], Any]] = None,
         initial_reply_to_id: Optional[str] = None,
         run_still_current: Optional[Callable[[], bool]] = None):
         self.adapter = adapter
@@ -127,6 +129,9 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         # tool-progress bubble goes BELOW it); on_before_finalize once (pause typing).
         self._on_new_message = on_new_message
         self._on_before_finalize = on_before_finalize
+        self._on_terminal_delivery = on_terminal_delivery
+        self._terminal_delivery_notified = False
+        self._completion_enqueued = False
         self._initial_reply_to_id = initial_reply_to_id
         self._turn_id = str(uuid.uuid4())  # keys send_stream_frame() per concurrent consumer
         # Returns False after /new or /stop; run() then abandons the stream.
@@ -533,10 +538,25 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         elif text is None:
             self.on_segment_break()
 
+    async def _notify_terminal_delivery(self, result: DeliveryResult) -> None:
+        """Report at most one completed stream outcome, without blocking delivery on hook errors."""
+        if self._terminal_delivery_notified:
+            return
+        self._terminal_delivery_notified = True
+        if self._on_terminal_delivery is None:
+            return
+        try:
+            callback_result = self._on_terminal_delivery(result)
+            if inspect.isawaitable(callback_result):
+                await callback_result
+        except Exception:
+            logger.warning("Stream terminal delivery observer failed", exc_info=True)
+
     def finish(self, final_text: Optional[str] = None) -> None:
         """Signal stream completion.  ``final_text`` is the AUTHORITATIVE completed
         final_response (incl. post-stream augmentation the accumulator never saw); the drain
         loop adopts it as the finalize payload.  Interrupt/error paths call ``finish()`` bare."""
+        self._completion_enqueued = True
         if final_text is not None:
             self._queue.put((_FINAL_TEXT, final_text))
         self._queue.put(_DONE)
@@ -545,6 +565,7 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
         """Async task that drains the queue and edits the platform message."""
         self._len_fn, self._safe_limit = self._resolve_length_budget()
         await self._start_transports()
+        cancelled = failed = False
         try:
             while True:
                 # Session reset (/new, /stop): abandon rather than deliver stale deltas.
@@ -600,11 +621,21 @@ class GatewayStreamConsumer(StreamTransportMixin, StreamFallbackMixin, StreamThi
                 await asyncio.sleep(0.05)  # Small yield to not busy-loop
 
         except asyncio.CancelledError:
+            cancelled = True
             await self._on_cancelled()
         except Exception as e:
+            failed = True
             logger.error("Stream consumer error: %s", e)
         finally:
             self._wake_flush_waiters()
+            if self._final_response_sent or self._final_content_delivered:
+                await self._notify_terminal_delivery(DeliveryResult(True, "certain"))
+            elif cancelled:
+                await self._notify_terminal_delivery(DeliveryResult(False, "uncertain", "cancelled"))
+            elif failed:
+                await self._notify_terminal_delivery(DeliveryResult(False, "uncertain", "stream_exception"))
+            elif self._completion_enqueued:
+                await self._notify_terminal_delivery(DeliveryResult(False, "not_sent", "terminal_not_delivered"))
 
     # ── run() collaborators ─────────────────────────────────────────────
 

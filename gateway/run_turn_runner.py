@@ -949,6 +949,13 @@ class TurnRunner:
                             (lambda: ctx.progress_queue.put(("__reset__",))) if ctx.progress_queue is not None else None
                         ),
                         on_before_finalize=pause_typing_before_finalize,
+                        on_terminal_delivery=lambda result: __import__(
+                            "gateway.lifecycle_observer", fromlist=["observe_runner_delivery"]
+                        ).observe_runner_delivery(
+                            self._runner, result, source=ctx.source,
+                            session_key=ctx.session_key, run_generation=ctx.run_generation,
+                            turn_id=str(ctx.event_message_id or ctx.session_key),
+                        ),
                         initial_reply_to_id=ctx.event_message_id, run_still_current=ctx._run_still_current,
                     )
                     ctx.stream_consumer_holder[0] = stream_consumer

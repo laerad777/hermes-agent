@@ -4442,6 +4442,26 @@ class BasePlatformAdapter(ABC):
                     anything_sent=delivery_attempted or _tts_caption_delivered,
                     record_delivery=_record_delivery)
             processing_ok = delivery_succeeded if delivery_attempted else not bool(response)
+            # Observe the complete logical response after text and attachments settle;
+            # streamed turns have their own terminal callback and are deduplicated by turn.
+            try:
+                from gateway.lifecycle_observer import DeliveryResult, observe_runner_delivery
+                runner = getattr(self, "gateway_runner", None)
+                if runner is not None and delivery_attempted:
+                    active = self._active_sessions.get(session_key)
+                    await observe_runner_delivery(
+                        runner,
+                        DeliveryResult(
+                            delivery_succeeded,
+                            "certain" if delivery_succeeded else "uncertain",
+                            "" if delivery_succeeded else "terminal_not_delivered",
+                        ),
+                        source=event.source, session_key=session_key,
+                        run_generation=getattr(active, "_hermes_run_generation", None),
+                        turn_id=str(getattr(event, "message_id", None) or session_key),
+                    )
+            except Exception:
+                logger.warning("[%s] Delivery observer failed", self.name, exc_info=True)
             # Clean up the per-turn streaming-TTS flag.
             self._streaming_tts_completed_turns.discard(self._streaming_tts_turn_key(
                 session_key, getattr(interrupt_event, "_hermes_run_generation", None),
