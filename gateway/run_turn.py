@@ -1965,14 +1965,26 @@ class GatewayTurnMixin:
         if agent_result.get("already_sent") and not agent_result.get("failed"):
             # The queued-follow-up lane uploads this response's attachments itself; re-scanning here
             # would upload every file a second time.
+            complete = not bool(agent_result.get("media_delivery_failed"))
             if response and adapter and not agent_result.get("media_already_delivered"):
-                await self._deliver_media_from_response(response, event, adapter)
+                deliver_media = getattr(self, "_deliver_media_from_response")
+                complete = bool(await deliver_media(response, event, adapter)) and complete
             # Streaming delivered the body, but the footer was held back (`not already_sent` gate).
             if _footer_line and adapter:
                 try:
-                    await adapter.send(source.chat_id, _footer_line, metadata=self._event_thread_metadata(event, source))
+                    footer_result = await adapter.send(
+                        source.chat_id, _footer_line, metadata=self._event_thread_metadata(event, source)
+                    )
+                    complete = bool(getattr(footer_result, "success", False)) and complete
                 except Exception as _e:
+                    complete = False
                     logger.debug("trailing footer send failed: %s", _e)
+            if session_key:
+                await observe_runner_delivery(
+                    self, DeliveryResult(complete, "certain" if complete else "uncertain"),
+                    source=source, session_key=session_key, run_generation=run_generation,
+                    turn_id=str(getattr(event, "ledger_message_id", None) or event.message_id or session_key),
+                )
             # Return None so the body isn't sent twice; stash the delivered text on the event for the
             # /loop and /goal hooks that read the return value.
             with suppress(Exception):
@@ -4356,19 +4368,8 @@ class GatewayTurnMixin:
             )
 
         await self._run_agent_mark_streamed_delivery(response, turn_ctx)
-        # Stream completion alone is not final-delivery proof: this method can
-        # reject a stale preview or repair the final by edit. A normal adapter
-        # send, if still needed, is observed later at its actual egress.
-        if (
-            session_key and isinstance(response, dict)
-            and response.get("already_sent") and not response.get("failed")
-            and response.get("final_response") not in (None, "", "(empty)")
-        ):
-            await observe_runner_delivery(
-                self, DeliveryResult(True, "certain"),
-                source=source, session_key=session_key,
-                run_generation=run_generation,
-                turn_id=str(inbound_message_id or event_message_id or session_key),
-            )
+        # Body reconciliation is not a complete logical delivery: explicit
+        # MEDIA attachments and the trailing footer are sent by the outer turn.
+        # Observe only after that delivery has settled.
         self._run_agent_schedule_bubble_cleanup(response, _cleanup_adapter, turn_ctx)
         return response
