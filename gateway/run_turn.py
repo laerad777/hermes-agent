@@ -3809,14 +3809,17 @@ class GatewayTurnMixin:
                 if _text_delivered and session_key and (
                     _already_streamed or _delivery_status.get("text_delivered") is True
                 ):
-                    complete = not _deliver_media or _delivery_status.get("media_delivered") is True
-                    await observe_runner_delivery(
-                        self,
-                        DeliveryResult(complete, "certain" if complete else "uncertain"),
-                        source=turn_ctx.source, session_key=session_key,
-                        run_generation=turn_ctx.run_generation,
-                        turn_id=str(turn_ctx.inbound_message_id or turn_ctx.event_message_id or session_key),
-                    )
+                    # A later queued turn may become the active continuity turn before
+                    # this outer response is finalized. Only report the first response
+                    # now when media failed; otherwise the outer completion reports its
+                    # fully settled result (including any trailing footer).
+                    if _deliver_media and _delivery_status.get("media_delivered") is not True:
+                        await observe_runner_delivery(
+                            self, DeliveryResult(False, "uncertain"),
+                            source=turn_ctx.source, session_key=session_key,
+                            run_generation=turn_ctx.run_generation,
+                            turn_id=str(turn_ctx.inbound_message_id or turn_ctx.event_message_id or session_key),
+                        )
         # Release deferred bg-review notifications: pop (no double-fire in base.py's finally) and call.
         _bg_cb = self._pop_post_delivery_callback(adapter, session_key, turn_ctx.run_generation)
         if callable(_bg_cb):

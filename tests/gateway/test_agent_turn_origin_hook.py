@@ -294,6 +294,60 @@ async def test_queued_first_response_with_failed_media_remains_unconfirmed(tmp_p
 
 
 @pytest.mark.asyncio
+async def test_queued_first_response_success_waits_for_outer_footer(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+    from gateway.run import GatewayRunner
+    from gateway.config import Platform
+    from gateway.platforms.base import BasePlatformAdapter, SendResult
+    from gateway.platforms.event import MessageEvent, MessageType
+    from gateway.session import SessionSource
+
+    root = tmp_path / "media-cache"
+    root.mkdir()
+    photo = root / "chart.png"
+    photo.write_bytes(b"photo")
+    monkeypatch.setattr("gateway.platforms.base.MEDIA_DELIVERY_SAFE_ROOTS", (root,))
+    source = SessionSource(platform=Platform.SLACK, chat_id="chat", chat_type="dm")
+    adapter = SimpleNamespace(name="slack", extract_media=BasePlatformAdapter.extract_media,
+                              extract_images=BasePlatformAdapter.extract_images,
+                              send_multiple_images=AsyncMock(return_value=SendResult(success=True, message_id="photo")),
+                              send=AsyncMock(return_value=SendResult(success=False, error="footer refused")))
+    runner = _runner()
+    runner._deliver_media_from_response = GatewayRunner._deliver_media_from_response.__get__(runner)
+    runner._deliver_queued_first_response = GatewayRunner._deliver_queued_first_response.__get__(runner)
+    runner._run_agent_stream_confirmed_final_delivery = lambda *_args, **_kwargs: True
+    runner._is_intentional_silence = lambda *_args, **_kwargs: False
+    runner._pop_post_delivery_callback = lambda *_args, **_kwargs: None
+    runner._thread_metadata_for_source = lambda *_args: {}
+    runner._reply_anchor_for_event = lambda _event: None
+    runner._delivery_adapter_for = lambda _source: adapter
+    runner._should_send_voice_reply = lambda *_args, **_kwargs: False
+    runner._event_thread_metadata = lambda *_args: {}
+    response = f"Done\nMEDIA:{photo}"
+    result = {"final_response": response}
+    ctx = SimpleNamespace(mute_notification_reply=False, session_key="session",
+                          stream_consumer_holder=[SimpleNamespace(final_response_sent=True)],
+                          _status_thread_metadata={}, event_message_id=None,
+                          inbound_message_id="opening", source=source, run_generation=1,
+                          persist_user_display_kind=None)
+    with patch("gateway.run_turn.observe_runner_delivery", new_callable=AsyncMock) as observe:
+        await GatewayRunner._run_agent_deliver_first_response(runner, ctx, adapter, result, result, None)
+        assert result["already_sent"] is True
+        assert result["media_delivery_failed"] is False
+        observe.assert_not_awaited()
+        event = MessageEvent(text="hi", message_type=MessageType.TEXT, source=source, message_id="opening")
+        assert await GatewayRunner._hmwa_deliver_turn_response(
+            runner, event, source, SimpleNamespace(session_id="current"), "session", 1,
+            result, [], response, "footer", False,
+        ) is None
+        observe.assert_awaited_once()
+        call = observe.await_args
+        assert call is not None and call.args[1].success is False
+    adapter.send_multiple_images.assert_awaited_once()
+    adapter.send.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_raw_inbound_identity_settles_continuity_after_confirmed_delivery(tmp_path, monkeypatch):
     """A reply anchor differing from the inbound ID cannot strand an observed turn."""
     plugin_root = Path(__file__).parents[2] / "external" / "hermes-resync-plugin"
