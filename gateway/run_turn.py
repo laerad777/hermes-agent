@@ -3776,6 +3776,7 @@ class GatewayTurnMixin:
                 "Queued follow-up for session %s: final stream delivery not confirmed; sending first response before continuing.",
                 session_key or "?",
             )
+            _delivery_status: Dict[str, bool] = {}
             try:
                 _text_delivered = await self._deliver_queued_first_response(
                     first_response, source=turn_ctx.source, adapter=adapter,
@@ -3785,6 +3786,7 @@ class GatewayTurnMixin:
                     # The text send records a delivery-ledger obligation under this key, keyed on
                     # the raw inbound id (the anchor above is only the reply target).
                     session_key=session_key, inbound_message_id=turn_ctx.inbound_message_id,
+                    delivery_status=_delivery_status,
                 )
             except Exception as e:
                 logger.warning("Failed to send first response before queued message: %s", e)
@@ -3797,9 +3799,24 @@ class GatewayTurnMixin:
                 # the completion send stays the fallback so the user is not left with nothing.
                 if _text_delivered and isinstance(result, dict):
                     result["already_sent"] = True
-                    # The queued lane already uploaded this response's MEDIA: attachments; without
-                    # this the completion path's already_sent rescan uploads every file twice.
+                    # The queued lane attempted this response's MEDIA: attachments; never rescan
+                    # and duplicate the successful files, but retain partial failure for the
+                    # terminal continuity verdict.
                     result["media_already_delivered"] = _deliver_media
+                    result["media_delivery_failed"] = (
+                        _deliver_media and _delivery_status.get("media_delivered") is not True
+                    )
+                if _text_delivered and session_key and (
+                    _already_streamed or _delivery_status.get("text_delivered") is True
+                ):
+                    complete = not _deliver_media or _delivery_status.get("media_delivered") is True
+                    await observe_runner_delivery(
+                        self,
+                        DeliveryResult(complete, "certain" if complete else "uncertain"),
+                        source=turn_ctx.source, session_key=session_key,
+                        run_generation=turn_ctx.run_generation,
+                        turn_id=str(turn_ctx.inbound_message_id or turn_ctx.event_message_id or session_key),
+                    )
         # Release deferred bg-review notifications: pop (no double-fire in base.py's finally) and call.
         _bg_cb = self._pop_post_delivery_callback(adapter, session_key, turn_ctx.run_generation)
         if callable(_bg_cb):

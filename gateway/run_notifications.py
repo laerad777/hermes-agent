@@ -407,6 +407,7 @@ class GatewayNotificationsMixin:
         metadata: Optional[Dict[str, Any]] = None, event_message_id: Optional[str] = None,
         text_already_delivered: bool = False, deliver_media: bool = True, stream_consumer=None,
         session_key: Optional[str] = None, inbound_message_id: Optional[str] = None,
+        delivery_status: Optional[Dict[str, bool]] = None,
     ) -> bool:
         """Deliver a queued response using the normal text+attachment split.
 
@@ -424,6 +425,8 @@ class GatewayNotificationsMixin:
         if not text_already_delivered:
             text_content = _strip_response_attachments_for_direct_send(response, adapter)
             if text_content:
+                if delivery_status is not None:
+                    delivery_status["text_delivered"] = False
                 # Reconcile-by-edit first: a stream-sealed message already carries most of the answer;
                 # a plain send here would duplicate it.
                 _reconciled = False
@@ -467,14 +470,18 @@ class GatewayNotificationsMixin:
                         # the caller's normal completion send replays the whole response (text and
                         # its MEDIA: tags), so uploading here would duplicate every file.
                         return False
+                if delivery_status is not None:
+                    delivery_status["text_delivered"] = True
         # Failed turns deliver their (normalized failure) text but must not upload attachments as if
         # they succeeded — mirrors the ``not agent_result.get("failed")`` completed-turn guard.
         if not deliver_media:
             return True
-        await self._deliver_media_from_response(
+        media_delivered = await self._deliver_media_from_response(
             response, MessageEvent(text="", source=source, message_id=event_message_id), adapter,
             thread_metadata=metadata,
         )
+        if delivery_status is not None:
+            delivery_status["media_delivered"] = bool(media_delivered)
         return True
 
     async def _send_queued_final_text(
