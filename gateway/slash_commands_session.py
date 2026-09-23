@@ -210,11 +210,12 @@ class GatewaySessionCommandsMixin:
         # Plugin on_session_reset hook (new session guaranteed to exist); best-effort.
         try:
             from hermes_cli.lifecycle import invoke_hook as _invoke_hook
+            from gateway.lifecycle_observer import route_profile
+            _profile = route_profile(source, self)
             _invoke_hook("on_session_reset", session_id=_new_sid, reason="new_session",
                          platform=source.platform.value if source.platform else "",
                          old_session_id=_old_sid, new_session_id=_new_sid,
-                         profile=getattr(source, "profile", None),
-                         route_profile=getattr(source, "profile", None),
+                         profile=_profile, route_profile=_profile,
                          chat_id=getattr(source, "chat_id", None),
                          chat_type=getattr(source, "chat_type", None),
                          thread_id=getattr(source, "thread_id", None),

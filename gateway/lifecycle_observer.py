@@ -11,8 +11,9 @@ import inspect
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
-import inspect
 from typing import Any, Literal
+
+from gateway.session_identity import identity_of
 
 DeliveryCertainty = Literal["certain", "uncertain", "not_sent"]
 _MAX_SCALAR = 128
@@ -83,9 +84,27 @@ def from_send_result(result: Any) -> DeliveryResult:
     return DeliveryResult(False, certainty, category)
 
 
-def _route(source: Any) -> dict[str, str]:
+def route_profile(source: Any, runner: Any = None) -> str:
+    """Canonical runtime profile, including the wire-level None = owning profile."""
+    identity = identity_of(source)
+    if identity is not None:
+        return scalar(identity.runtime_profile)
+    explicit = getattr(source, "profile", None)
+    if explicit:
+        return scalar(explicit)
+    primary = getattr(runner, "_primary_profile_name", None)
+    if not primary and runner is not None:
+        active = getattr(runner, "_active_profile_name", None)
+        primary = active() if callable(active) else None
+    if not primary:
+        from hermes_cli.profiles import get_active_profile_name
+        primary = get_active_profile_name()
+    return scalar(primary or "default")
+
+
+def _route(source: Any, runner: Any = None) -> dict[str, str]:
     platform = getattr(source, "platform", None)
-    profile = getattr(source, "profile", None)
+    profile = route_profile(source, runner)
     return {
         "platform": scalar(getattr(platform, "value", platform)),
         "profile": scalar(profile),
@@ -196,7 +215,7 @@ def observe_origin(
         origin=scalar(origin),
         session_id=session_id,
         lineage_parent_session_id=lineage_parent_session_id,
-        **_route(source),
+        **_route(source, runner),
     )
     return context_notes(results)
 
@@ -230,7 +249,7 @@ def observe_delivery(
         failure_category=scalar(result.failure_category),
         session_id=session_id,
         lineage_parent_session_id=lineage_parent_session_id,
-        **_route(source),
+        **_route(source, runner),
     )
 
 

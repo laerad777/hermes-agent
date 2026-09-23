@@ -75,6 +75,24 @@ def test_observer_dedup_cache_is_bounded():
     assert len(runner._gateway_observer_events) == 512
 
 
+def test_lifecycle_route_resolves_wire_none_profile_from_runtime_identity():
+    from gateway.lifecycle_observer import route_profile, _route
+    from gateway.session_identity import RoutingIdentity
+    from pathlib import Path
+
+    source = SimpleNamespace(platform=SimpleNamespace(value="discord"), profile=None,
+                             chat_id="dm", chat_type="dm", thread_id=None, parent_chat_id=None)
+    runner = SimpleNamespace(_primary_profile_name="default")
+    assert route_profile(source, runner) == "default"
+    assert _route(source, runner)["profile"] == "default"
+    source._identity = RoutingIdentity(
+        transport_profile="default", runtime_profile="routed",
+        authorization_home=Path("/tmp"), runtime_home=Path("/tmp"),
+    )
+    assert route_profile(source, runner) == "routed"
+    assert _route(source, runner)["route_profile"] == "routed"
+
+
 def test_delivery_outcomes_are_conservative_and_typed():
     assert from_send_result(SendResult(True)) == DeliveryResult(True, "certain", "")
     assert from_send_result(SendResult(False, error_kind="forbidden")) == DeliveryResult(

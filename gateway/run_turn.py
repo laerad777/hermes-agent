@@ -506,14 +506,15 @@ class GatewayTurnMixin:
             self._evict_cached_agent(session_key)
             try:
                 from hermes_cli.lifecycle import invoke_hook
+                from gateway.lifecycle_observer import route_profile
+                _profile = route_profile(source, self)
                 invoke_hook(
                     "on_session_reset", session_id=session_entry.session_id,
                     platform=source.platform.value if source.platform else "",
                     reason=getattr(session_entry, "auto_reset_reason", None) or "idle",
                     old_session_id=getattr(session_entry, "prev_session_id", None),
                     new_session_id=session_entry.session_id,
-                    profile=getattr(source, "profile", None),
-                    route_profile=getattr(source, "profile", None),
+                    profile=_profile, route_profile=_profile,
                     chat_id=getattr(source, "chat_id", None),
                     chat_type=getattr(source, "chat_type", None),
                     thread_id=getattr(source, "thread_id", None),
@@ -1800,14 +1801,15 @@ class GatewayTurnMixin:
                 )
                 try:
                     from hermes_cli.lifecycle import invoke_hook
+                    from gateway.lifecycle_observer import route_profile
+                    _profile = route_profile(source, self)
                     invoke_hook(
                         "on_session_reset", session_id=new_entry.session_id,
                         platform=source.platform.value if source.platform else "",
                         reason="compression_exhausted",
                         old_session_id=getattr(new_entry, "prev_session_id", None),
                         new_session_id=new_entry.session_id,
-                        profile=getattr(source, "profile", None) or "default",
-                        route_profile=getattr(source, "profile", None) or "default",
+                        profile=_profile, route_profile=_profile,
                         chat_id=source.chat_id, chat_type=source.chat_type,
                         thread_id=source.thread_id, parent_chat_id=source.parent_chat_id,
                     )
