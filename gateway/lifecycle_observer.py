@@ -129,9 +129,16 @@ def emit_once(
     """Emit one bounded event per process-lifetime logical identity."""
     delivery_id = ""
     if event_kind == "delivery_result":
+        # A failed/uncertain first send can be followed by an actual successful
+        # redelivery. Give the confirmed outcome its own stable receipt; repeated
+        # callbacks for either outcome remain at-most-once within this process.
+        outcome = (
+            "delivered" if payload.get("success") is True and payload.get("certainty") == "certain"
+            else "unconfirmed"
+        )
         delivery_id = scalar(
             payload.get("delivery_id")
-            or stable_delivery_id(session_key, run_generation, turn_id)
+            or stable_delivery_id(session_key, run_generation, f"{turn_id}:{outcome}")
         )
         payload["delivery_id"] = delivery_id
     key = (scalar(session_key), int(run_generation or 0), scalar(turn_id), event_kind, delivery_id)
@@ -243,7 +250,6 @@ def observe_delivery(
         run_generation=run_generation,
         turn_id=turn_id,
         event_kind="delivery_result",
-        delivery_id=stable_delivery_id(session_key, run_generation, turn_id),
         success=result.success is True,
         certainty=certainty,
         failure_category=scalar(result.failure_category),

@@ -132,6 +132,41 @@ async def test_delivery_observer_uses_persisted_lineage_and_stable_id():
 
 
 @pytest.mark.asyncio
+async def test_failed_delivery_then_successful_retry_has_distinct_stable_receipts(tmp_path, monkeypatch):
+    plugin_root = Path(__file__).parents[2] / "external" / "hermes-resync-plugin"
+    monkeypatch.syspath_prepend(str(plugin_root))
+    from hermes_resync.continuity import ContinuityStore
+    from gateway.lifecycle_observer import observe_origin
+
+    store = ContinuityStore(tmp_path / "state.json")
+    source = SimpleNamespace(platform=SimpleNamespace(value="discord"), profile="default",
+                             chat_id="dm", chat_type="dm", thread_id=None, parent_chat_id=None)
+    route = dict(platform="discord", profile="default", route_profile="default",
+                 chat_id="dm", chat_type="dm", thread_id="", parent_chat_id="")
+    store.record_boundary({**route, "old_session_id": "prior", "new_session_id": "current"})
+    runner = _runner()
+
+    def dispatch(name, **event):
+        if name == "on_agent_turn_origin":
+            return [store.apply_origin(event)]
+        store.apply_delivery(event)
+        return [None]
+
+    with patch("hermes_cli.lifecycle.invoke_hook", side_effect=dispatch) as hook:
+        observe_origin(runner, source=source, session_key="session", session_id="current",
+                       lineage_parent_session_id="prior", run_generation=7,
+                       turn_id="raw-inbound", origin="normal")
+        await observe_runner_delivery(runner, DeliveryResult(False, "uncertain"), source=source,
+                                      session_key="session", run_generation=7, turn_id="raw-inbound")
+        assert next(iter(store.records.values())).state == "recall_required"
+        await observe_runner_delivery(runner, DeliveryResult(True, "certain"), source=source,
+                                      session_key="session", run_generation=7, turn_id="raw-inbound")
+        assert next(iter(store.records.values())).state == "delivered"
+        assert len(next(iter(store.records.values())).delivery_ids) == 2
+        assert hook.call_count == 3
+
+
+@pytest.mark.asyncio
 async def test_stream_final_observed_only_after_reconciliation():
     """A stale preview must not settle continuity before the final is repaired."""
     from gateway.run_turn import GatewayTurnMixin
