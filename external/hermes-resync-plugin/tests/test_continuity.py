@@ -120,6 +120,22 @@ def test_exact_recall_anchor_rejects_partial_alias_and_discovery_inputs(tmp_path
     assert store.exact_recall_anchor({**anchor, "previous_session_id": 1}) is False
 
 
+def test_exact_recall_accepts_complete_dm_anchor_with_empty_optional_route_parts(tmp_path: Path):
+    store = ContinuityStore(tmp_path / "state.json")
+    route = event(chat_type="dm", thread_id="", parent_chat_id="")
+    store.record_boundary({**route, "event_id": "dm-boundary"})
+    assert store.apply_origin({**route, "event_id": "dm-origin", "lineage_parent_session_id": "old-session"})
+    anchor = {
+        "profile": "profile", "platform": "platform", "chat_id": "chat", "chat_type": "dm",
+        "thread_id": "", "parent_chat_id": "", "previous_session_id": "old-session",
+        "current_session_id": "new-session",
+    }
+    assert store.exact_recall_anchor(anchor) is True
+    assert store.exact_recall_anchor({key: value for key, value in anchor.items() if key != "thread_id"}) is False
+    assert store.exact_recall_anchor({**anchor, "thread_id": None}) is False
+    assert store.exact_recall_anchor({**anchor, "thread_id": "other"}) is False
+
+
 def test_expired_records_compact_to_tombstones_then_expire(tmp_path: Path):
     now = [100.0]
     store = ContinuityStore(tmp_path / "state.json", ttl_seconds=10, tombstone_ttl_seconds=5, clock=lambda: now[0])

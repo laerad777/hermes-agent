@@ -210,7 +210,12 @@ class ContinuityStore:
         """Validate and resolve the tool API's complete, canonical session anchor."""
         if set(anchor) != set(_EXACT_RECALL_FIELDS):
             return False
-        if any(not isinstance(anchor[field], str) or not anchor[field] for field in _EXACT_RECALL_FIELDS):
+        # DM and top-level channel routes legitimately have no thread/parent.
+        # Require both keys and exact string values, but permit an empty route
+        # component; the complete route is still compared against the record.
+        if any(not isinstance(anchor[field], str) for field in _EXACT_RECALL_FIELDS):
+            return False
+        if any(not anchor[field] for field in _EXACT_RECALL_FIELDS if field not in {"thread_id", "parent_chat_id"}):
             return False
         event = {
             "profile": anchor["profile"],
