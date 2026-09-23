@@ -4458,7 +4458,7 @@ class BasePlatformAdapter(ABC):
                         ),
                         source=event.source, session_key=session_key,
                         run_generation=getattr(active, "_hermes_run_generation", None),
-                        turn_id=str(getattr(event, "message_id", None) or session_key),
+                        turn_id=str(getattr(event, "ledger_message_id", None) or getattr(event, "message_id", None) or session_key),
                     )
             except Exception:
                 logger.warning("[%s] Delivery observer failed", self.name, exc_info=True)

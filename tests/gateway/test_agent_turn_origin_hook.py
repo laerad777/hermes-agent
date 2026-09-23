@@ -179,6 +179,15 @@ def test_adapter_observer_requires_a_real_delivery_attempt():
     assert "record_delivery(media_result)" in attachment_text or "record_delivery(await _send_one" in attachment_text
 
 
+def test_adapter_observer_uses_terminal_queued_inbound_id():
+    """The outer event can deliver a queued turn, not its original message."""
+    import inspect
+    from gateway.platforms.base import BasePlatformAdapter
+
+    source = inspect.getsource(BasePlatformAdapter._process_message_background)
+    assert 'getattr(event, "ledger_message_id", None) or getattr(event, "message_id", None)' in source
+
+
 def test_hot_path_observer_hooks_are_timeout_bounded():
     from hermes_cli.plugins_dispatch import _HOOK_TIMEOUT_BOUNDED_HOOKS
 
