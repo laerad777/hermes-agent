@@ -71,9 +71,12 @@ def on_session_reset(**kwargs: Any) -> None:
     _store().record_boundary(event)
 
 
-def on_agent_turn_origin(**kwargs: Any) -> dict[str, str] | None:
+def on_agent_turn_origin(**kwargs: Any) -> dict[str, str | None]:
+    # A receipt distinguishes a completed observer (including a turn with no
+    # note) from a callback exception swallowed by the plugin dispatcher.
+    # Only an actual context string reaches the agent.
     context = _store().apply_origin(_event(kwargs))
-    return {"context": context} if context else None
+    return {"context": context}
 
 
 def hermes_resync_exact_recall(**anchor: Any) -> dict[str, bool]:

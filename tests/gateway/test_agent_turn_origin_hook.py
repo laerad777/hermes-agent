@@ -319,13 +319,30 @@ def test_async_observer_callback_is_closed_not_leaked():
 
 
 def test_transient_origin_hook_failure_is_retryable():
+    from gateway.lifecycle_observer import observe_origin
+    from hermes_cli.plugins import PluginManager
+
+    manager = PluginManager()
+    callback_calls = []
+
+    def callback(**_kwargs):
+        callback_calls.append(True)
+        if len(callback_calls) == 1:
+            raise RuntimeError("temporary")
+        return {"context": "recall"}
+
+    manager._hooks["on_agent_turn_origin"] = [callback]
+    source = SimpleNamespace(platform=SimpleNamespace(value="discord"), profile="default",
+                             chat_id="chat", chat_type="dm", thread_id=None, parent_chat_id=None)
     runner = _runner()
-    with patch("hermes_cli.lifecycle.invoke_hook", side_effect=[RuntimeError("temporary"), [{"context": "recall"}]]) as hook:
-        assert emit_once(runner, "on_agent_turn_origin", session_key="session", run_generation=1,
-                         turn_id="inbound", event_kind="agent_turn_origin") == []
-        assert emit_once(runner, "on_agent_turn_origin", session_key="session", run_generation=1,
-                         turn_id="inbound", event_kind="agent_turn_origin") == [{"context": "recall"}]
-        assert hook.call_count == 2
+    with patch("hermes_cli.lifecycle._observe"), patch("hermes_cli.lifecycle._plugin_hooks", side_effect=manager.invoke_hook):
+        assert observe_origin(runner, source=source, session_key="session", session_id="current",
+                              lineage_parent_session_id="prior", run_generation=1,
+                              turn_id="inbound", origin="normal") == []
+        assert observe_origin(runner, source=source, session_key="session", session_id="current",
+                              lineage_parent_session_id="prior", run_generation=1,
+                              turn_id="inbound", origin="normal") == ["recall"]
+        assert len(callback_calls) == 2
 
 
 def test_context_contributions_are_bounded():

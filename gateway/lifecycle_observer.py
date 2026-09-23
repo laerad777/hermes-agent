@@ -179,11 +179,13 @@ def emit_once(
                     close()
                 continue
             bounded_results.append(result)
-        # Only completed dispatch is deduplicated. A transient hook exception
-        # must not consume the origin, or a retry loses its recall instruction.
-        emitted[key] = None
-        while len(emitted) > _MAX_EVENT_IDS:
-            emitted.popitem(last=False)
+        # PluginManager isolates callback exceptions and may return [] for a
+        # failed lineage observer. Do not consume that origin: a later retry
+        # must be able to obtain the missing continuity note.
+        if event_kind != "agent_turn_origin" or not payload.get("lineage_parent_session_id") or bounded_results:
+            emitted[key] = None
+            while len(emitted) > _MAX_EVENT_IDS:
+                emitted.popitem(last=False)
         return bounded_results
     except Exception:
         return []
