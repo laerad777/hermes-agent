@@ -22,6 +22,7 @@ from contextlib import nullcontext, suppress
 from contextvars import copy_context
 from gateway.config import Platform
 from gateway.media_repair import repair_explicit_computer_use_media_paths
+from gateway.lifecycle_observer import DeliveryResult, observe_runner_delivery
 from gateway.platforms.base import BasePlatformAdapter, ProcessingOutcome
 from gateway.platforms.event import MessageEvent
 from gateway.response_filters import display_kind_for_event, is_machinery_display_kind
@@ -2756,12 +2757,6 @@ class GatewayTurnMixin:
             return GatewayStreamConsumer(
                 adapter=_adapter, chat_id=source.chat_id, config=_consumer_cfg,
                 metadata=_thread_metadata, on_before_finalize=_pause_typing_before_finalize,
-                on_terminal_delivery=lambda result: __import__(
-                    "gateway.lifecycle_observer", fromlist=["observe_runner_delivery"]
-                ).observe_runner_delivery(
-                    self, result, source=source, session_key=session_key,
-                    run_generation=run_generation, turn_id=str(event_message_id or session_key),
-                ),
                 initial_reply_to_id=event_message_id, run_still_current=_run_still_current,
             )
         except Exception as _sc_err:
@@ -2953,26 +2948,6 @@ class GatewayTurnMixin:
     ) -> Dict[str, Any]:
         """Profile-scoping wrapper around ``_run_agent_inner`` (same keyword parameters; pass-through
         when multiplexing is off)."""
-        # Recursive queued/interrupt turns bypass normal inbound preparation.
-        # Observe them at admission, and stage their bounded context only once.
-        interrupt_depth = turn_kwargs.get("_interrupt_depth", 0)
-        session_key = turn_kwargs.get("session_key")
-        if interrupt_depth and session_key:
-            try:
-                from gateway.lifecycle_observer import observe_origin
-                entry = await asyncio.to_thread(getattr(self, "session_store").lookup_by_session_key, session_key)
-                notes = observe_origin(
-                    self, source=source, session_key=session_key,
-                    session_id=session_id,
-                    lineage_parent_session_id=getattr(entry, "prev_session_id", None),
-                    run_generation=turn_kwargs.get("run_generation"),
-                    turn_id=str(turn_kwargs.get("event_message_id") or f"queued:{interrupt_depth}"),
-                    origin="interrupt" if bool(getattr(source, "interrupted", False)) else "queued",
-                )
-                if notes:
-                    self._set_pending_turn_sidecar_notes(session_key, notes)
-            except Exception:
-                logger.warning("Queued turn-origin observer failed", exc_info=True)
         with self._profile_scope_for_source(source):
             return await self._run_agent_inner(message, context_prompt, history, source, session_id, **turn_kwargs)
 
@@ -3898,6 +3873,29 @@ class GatewayTurnMixin:
             next_channel_prompt = getattr(pending_event, "channel_prompt", None)
             next_message_type = getattr(pending_event, "message_type", None)
 
+        # A recursive follow-up bypasses the ordinary inbound preparation hook.
+        # Bind the observer to the raw inbound ID, never the reply anchor (which
+        # may be absent in a forum topic). Keep the context one-shot on this turn.
+        try:
+            from gateway.lifecycle_observer import observe_origin
+            if not next_session_key:
+                raise ValueError("queued turn has no session key")
+            entry = await asyncio.to_thread(
+                getattr(self, "session_store").lookup_by_session_key, next_session_key
+            )
+            notes = observe_origin(
+                self, source=next_source, session_key=next_session_key,
+                session_id=session_id or "",
+                lineage_parent_session_id=getattr(entry, "prev_session_id", None),
+                run_generation=run_generation,
+                turn_id=str(next_inbound_id or next_message_id or f"queued:{_interrupt_depth + 1}"),
+                origin="interrupt" if result.get("interrupted") else "queued",
+            )
+            if notes and next_session_key:
+                getattr(self, "_set_pending_turn_sidecar_notes")(next_session_key, notes)
+        except Exception:
+            logger.warning("Queued turn-origin observer failed", exc_info=True)
+
         # Clear the prior turn's streaming-TTS completion marker so the recursive turn isn't suppressed.
         # See #60671.
         _clear_adapter = self._delivery_adapter_for(source)
@@ -4356,5 +4354,19 @@ class GatewayTurnMixin:
             )
 
         await self._run_agent_mark_streamed_delivery(response, turn_ctx)
+        # Stream completion alone is not final-delivery proof: this method can
+        # reject a stale preview or repair the final by edit. A normal adapter
+        # send, if still needed, is observed later at its actual egress.
+        if (
+            session_key and isinstance(response, dict)
+            and response.get("already_sent") and not response.get("failed")
+            and response.get("final_response") not in (None, "", "(empty)")
+        ):
+            await observe_runner_delivery(
+                self, DeliveryResult(True, "certain"),
+                source=source, session_key=session_key,
+                run_generation=run_generation,
+                turn_id=str(inbound_message_id or event_message_id or session_key),
+            )
         self._run_agent_schedule_bubble_cleanup(response, _cleanup_adapter, turn_ctx)
         return response

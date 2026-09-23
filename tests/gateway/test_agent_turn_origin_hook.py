@@ -113,6 +113,55 @@ async def test_delivery_observer_uses_persisted_lineage_and_stable_id():
     assert payload["certainty"] == "certain"
 
 
+@pytest.mark.asyncio
+async def test_stream_final_observed_only_after_reconciliation():
+    """A stale preview must not settle continuity before the final is repaired."""
+    from gateway.run_turn import GatewayTurnMixin
+
+    source = SimpleNamespace(platform=SimpleNamespace(value="discord"), profile="default",
+                             chat_id="chat", chat_type="dm", thread_id=None, parent_chat_id=None)
+    stream = SimpleNamespace(final_content_delivered=True, final_response_sent=True,
+                             delivered_final_matches=lambda _text: False,
+                             _turn_split_delivery=True, message_id=None,
+                             stream_deltas_enabled=True)
+    ctx = SimpleNamespace(stream_consumer_holder=[stream], source=source,
+                          session_key="session", run_generation=2,
+                          inbound_message_id="raw-inbound", event_message_id="reply-anchor")
+    runner = _runner()
+    runner._run_agent_mark_streamed_delivery = GatewayTurnMixin._run_agent_mark_streamed_delivery.__get__(runner)
+    runner._run_agent_stream_confirmed_final_delivery = lambda *_args, **_kwargs: False
+    with patch("gateway.lifecycle_observer.observe_runner_delivery") as observe:
+        response = {"final_response": "complete answer"}
+        await runner._run_agent_mark_streamed_delivery(response, ctx)
+        assert not response.get("already_sent")
+        observe.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_raw_inbound_identity_settles_continuity_after_confirmed_delivery(tmp_path, monkeypatch):
+    """A reply anchor differing from the inbound ID cannot strand an observed turn."""
+    plugin_root = Path(__file__).parents[2] / "external" / "hermes-resync-plugin"
+    monkeypatch.syspath_prepend(str(plugin_root))
+    from hermes_resync.continuity import ContinuityStore
+    from gateway.lifecycle_observer import observe_origin
+
+    store = ContinuityStore(tmp_path / "continuity.json")
+    route = dict(profile="default", route_profile="default", platform="discord",
+                 chat_id="chat", chat_type="dm", thread_id=None, parent_chat_id=None)
+    store.record_boundary({**route, "old_session_id": "prior", "new_session_id": "current"})
+    runner = _runner()
+    source = SimpleNamespace(platform=SimpleNamespace(value="discord"), profile="default",
+                             chat_id="chat", chat_type="dm", thread_id=None, parent_chat_id=None)
+    with patch("hermes_cli.lifecycle.invoke_hook") as hook:
+        hook.side_effect = lambda name, **event: [store.apply_origin(event)] if name == "on_agent_turn_origin" else [store.apply_delivery(event)]
+        observe_origin(runner, source=source, session_key="session", session_id="current",
+                       lineage_parent_session_id="prior", run_generation=3,
+                       turn_id="raw-inbound", origin="normal")
+        await observe_runner_delivery(runner, DeliveryResult(True, "certain"), source=source,
+                                      session_key="session", run_generation=3, turn_id="raw-inbound")
+    assert any(record.state == "delivered" for record in store.records.values())
+
+
 def test_adapter_observer_requires_a_real_delivery_attempt():
     """Silent turns are not successes; attachment sends count as attempts."""
     from gateway.platforms.base import BasePlatformAdapter

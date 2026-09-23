@@ -4442,8 +4442,8 @@ class BasePlatformAdapter(ABC):
                     anything_sent=delivery_attempted or _tts_caption_delivered,
                     record_delivery=_record_delivery)
             processing_ok = delivery_succeeded if delivery_attempted else not bool(response)
-            # Observe the complete logical response after text and attachments settle;
-            # streamed turns have their own terminal callback and are deduplicated by turn.
+            # Observe the complete logical response after text and attachments settle.
+            # Streamed turns settle only after final-response reconciliation in the runner.
             try:
                 from gateway.lifecycle_observer import DeliveryResult, observe_runner_delivery
                 runner = getattr(self, "gateway_runner", None)
