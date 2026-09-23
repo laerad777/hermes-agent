@@ -4368,13 +4368,15 @@ class BasePlatformAdapter(ABC):
 
     async def _process_message_background(self, event: MessageEvent, session_key: str) -> None:
         """Background task that actually processes the message."""
-        delivery_attempted = delivery_succeeded = False  # feeds the processing-complete hook
+        delivery_attempted = delivery_succeeded = delivery_failed = False
 
         def _record_delivery(result):
-            nonlocal delivery_attempted, delivery_succeeded
+            nonlocal delivery_attempted, delivery_succeeded, delivery_failed
             if result is not None:
                 delivery_attempted = True
-                delivery_succeeded = delivery_succeeded or bool(getattr(result, "success", False))
+                success = bool(getattr(result, "success", False))
+                delivery_succeeded = delivery_succeeded or success
+                delivery_failed = delivery_failed or not success
         # Reuse the interrupt event handle_message() installed; new Event only if removed externally.
         interrupt_event = self._active_sessions.get(session_key) or asyncio.Event()
         self._active_sessions[session_key] = interrupt_event
@@ -4442,6 +4444,9 @@ class BasePlatformAdapter(ABC):
                     anything_sent=delivery_attempted or _tts_caption_delivered,
                     record_delivery=_record_delivery)
             processing_ok = delivery_succeeded if delivery_attempted else not bool(response)
+            # Preserve the processing hook's any-success contract, but only a
+            # complete logical response can settle continuity as delivered.
+            logical_delivery_succeeded = delivery_succeeded and not delivery_failed
             # Observe the complete logical response after text and attachments settle.
             # Streamed turns settle only after final-response reconciliation in the runner.
             try:
@@ -4452,9 +4457,9 @@ class BasePlatformAdapter(ABC):
                     await observe_runner_delivery(
                         runner,
                         DeliveryResult(
-                            delivery_succeeded,
-                            "certain" if delivery_succeeded else "uncertain",
-                            "" if delivery_succeeded else "terminal_not_delivered",
+                            logical_delivery_succeeded,
+                            "certain" if logical_delivery_succeeded else "uncertain",
+                            "" if logical_delivery_succeeded else "terminal_not_delivered",
                         ),
                         source=event.source, session_key=session_key,
                         run_generation=getattr(active, "_hermes_run_generation", None),

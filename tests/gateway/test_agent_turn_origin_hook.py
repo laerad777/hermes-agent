@@ -215,6 +215,38 @@ async def test_raw_inbound_identity_settles_continuity_after_confirmed_delivery(
     assert any(record.state == "delivered" for record in store.records.values())
 
 
+@pytest.mark.asyncio
+async def test_partial_text_failure_with_media_success_does_not_certify_delivery(tmp_path, monkeypatch):
+    """A successful attachment cannot conceal a failed final text send."""
+    from gateway.config import Platform
+    from gateway.platforms.event import MessageEvent, MessageType
+    from gateway.session import SessionSource, build_session_key
+    from tests.gateway.test_media_only_outcome import _MediaOutcomeAdapter, _allowed_image, _hold_typing
+
+    png = _allowed_image(tmp_path, monkeypatch)
+    adapter = _MediaOutcomeAdapter(image_ok=True)
+    monkeypatch.setattr(adapter, "_keep_typing", _hold_typing)
+
+    async def failed_send(*_args, **_kwargs):
+        return SendResult(False, error="text refused")
+
+    monkeypatch.setattr(adapter, "_send_with_retry", failed_send)
+    source = SessionSource(platform=Platform.SIGNAL, chat_id="111", chat_type="dm")
+    event = MessageEvent(text="request", message_type=MessageType.TEXT, source=source, message_id="m1")
+    async def handler(_event):
+        return f"important answer\nMEDIA:{png}"
+    adapter.set_message_handler(handler)
+    runner = SimpleNamespace(session_store=_runner().session_store)
+    monkeypatch.setattr(adapter, "gateway_runner", runner)
+    with patch("gateway.lifecycle_observer.observe_runner_delivery") as observe:
+        await adapter._process_message_background(event, build_session_key(source))
+    assert adapter.images_sent == [str(png)]
+    observe.assert_awaited_once()
+    result = observe.call_args.args[1]
+    assert result.success is False
+    assert result.certainty == "uncertain"
+
+
 def test_adapter_observer_requires_a_real_delivery_attempt():
     """Silent turns are not successes; attachment sends count as attempts."""
     from gateway.platforms.base import BasePlatformAdapter
@@ -284,6 +316,16 @@ def test_async_observer_callback_is_closed_not_leaked():
             turn_id="turn",
             event_kind="agent_turn_origin",
         ) == []
+
+
+def test_transient_origin_hook_failure_is_retryable():
+    runner = _runner()
+    with patch("hermes_cli.lifecycle.invoke_hook", side_effect=[RuntimeError("temporary"), [{"context": "recall"}]]) as hook:
+        assert emit_once(runner, "on_agent_turn_origin", session_key="session", run_generation=1,
+                         turn_id="inbound", event_kind="agent_turn_origin") == []
+        assert emit_once(runner, "on_agent_turn_origin", session_key="session", run_generation=1,
+                         turn_id="inbound", event_kind="agent_turn_origin") == [{"context": "recall"}]
+        assert hook.call_count == 2
 
 
 def test_context_contributions_are_bounded():

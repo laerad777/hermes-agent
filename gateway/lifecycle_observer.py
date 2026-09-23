@@ -148,9 +148,6 @@ def emit_once(
         runner._gateway_observer_events = emitted
     if key in emitted:
         return []
-    emitted[key] = None
-    while len(emitted) > _MAX_EVENT_IDS:
-        emitted.popitem(last=False)
 
     event = {
         name: scalar(value) if name in _ID_FIELDS else value
@@ -182,6 +179,11 @@ def emit_once(
                     close()
                 continue
             bounded_results.append(result)
+        # Only completed dispatch is deduplicated. A transient hook exception
+        # must not consume the origin, or a retry loses its recall instruction.
+        emitted[key] = None
+        while len(emitted) > _MAX_EVENT_IDS:
+            emitted.popitem(last=False)
         return bounded_results
     except Exception:
         return []
