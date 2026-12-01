@@ -19,6 +19,10 @@ from agent.lsp.protocol import LSPProtocolError, LSPRequestError
 
 
 MOCK_SERVER = str(Path(__file__).parent / "_mock_lsp_server.py")
+# The stdlib-only mock runs under the base interpreter: a Windows venv's python.exe is a launcher that
+# re-spawns the real interpreter and keeps its own copy of the stdout pipe, so the mock closing stdout
+# ("clean_eof") never reaches the client as EOF.
+MOCK_PYTHON = sys._base_executable
 
 
 def _client(workspace: Path, script: str = "clean") -> LSPClient:
@@ -26,7 +30,7 @@ def _client(workspace: Path, script: str = "clean") -> LSPClient:
     return LSPClient(
         server_id=f"mock-{script}",
         workspace_root=str(workspace),
-        command=[sys.executable, MOCK_SERVER],
+        command=[MOCK_PYTHON, MOCK_SERVER],
         env=env,
         cwd=str(workspace),
     )
@@ -89,8 +93,8 @@ async def test_aborted_start_reports_exit_status_and_stderr_tail(tmp_path: Path)
     assert client.state == "error"
     assert client._proc is None
     message = str(excinfo.value)
-    # negative returncode rendered as a signal, not a bare code
-    assert "signal" in message
+    # the exit status is rendered as a signal (POSIX) / NTSTATUS crash (Windows), not a bare code
+    assert ("crashed with status 0x" if sys.platform == "win32" else "signal") in message
     # stderr tail reached the failure report
     assert "JavaScript heap out of memory" in message
     await client.shutdown()

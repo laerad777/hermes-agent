@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 import agent.lsp
+from hermes_cli._subprocess_compat import noninteractive_git_env
 from agent.lsp.manager import LSPService
 from agent.lsp.servers import SERVERS, ServerContext, ServerDef, SpawnSpec
 from agent.lsp.workspace import clear_cache
@@ -21,8 +22,11 @@ MOCK_SERVER = str(Path(__file__).parent / "_mock_lsp_server.py")
 
 
 def _git(*args: str, cwd: Path) -> str:
+    # The production removal paths run git under noninteractive_git_env(), which blanks system/global config.
+    # Build the fixture trees under the same env: with Git for Windows' system ``core.autocrlf=true`` a tree
+    # checked out by plain git is CRLF on disk, which the production ``git status`` then reports as dirty.
     res = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
-                         errors="replace", timeout=60)
+                         errors="replace", timeout=60, env=noninteractive_git_env())
     assert res.returncode == 0, f"git {' '.join(args)} failed: {res.stderr}"
     return res.stdout.strip()
 
@@ -165,15 +169,21 @@ def test_workspace_removal_releases_only_its_language_servers(entry, mock_pyrigh
             (gone_key,) = [k for k in clients if k[1] == gone_s]
             assert gone_key not in svc._clients and gone_key not in svc._last_used
             assert procs[gone_key].returncode is not None, "released server process must have exited"
-        else:  # multi-root: one shared process, only the folder was dropped
-            (client,) = svc._clients.values()
-            assert client.workspace_folders == [kept_s] and client.is_running
+        else:  # multi-root: one shared process
+            (key,) = clients
+            if sys.platform == "win32" and clients[key].cwd == gone_s:
+                # Spawned inside the removed tree: Windows cannot delete a live process's cwd, so it must go.
+                assert not svc._clients and procs[key].returncode is not None
+            else:  # only the folder was dropped
+                (client,) = svc._clients.values()
+                assert client.workspace_folders == [kept_s] and client.is_running
         assert svc.release_workspace(gone_s) == 0
         assert svc.get_diagnostics_sync(str(kept / "x.py"), delta=False)
     finally:
         svc.shutdown()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot delete a directory that is a live process's cwd")
 def test_reaper_shuts_down_client_whose_root_was_deleted(mock_pyright, tmp_path):
     """A root deleted outside Hermes is reaped on the next sweep even though the client is not idle."""
     repo = _make_repo(tmp_path, "repo")

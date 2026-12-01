@@ -4,8 +4,14 @@ import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
+
 from tools.computer_use import cua_backend
 from tools.computer_use import cua_backend_driver
+
+# The DrvFS translation runs inside WSL (a Linux host); these tests fake ``is_wsl`` and so only hold
+# where the interpreter's own path flavour is POSIX.
+pytestmark = pytest.mark.linux_only
 
 
 def test_wsl_windows_manifest_path_translates_to_drvfs():

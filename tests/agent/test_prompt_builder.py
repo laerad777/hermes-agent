@@ -462,9 +462,9 @@ class TestBuildContextFilesPrompt:
         # order: root before intermediate before cwd
         assert result.index("Root: use Ruff.") < result.index("Packages: pnpm")
         assert result.index("Packages: pnpm") < result.index("Webapp: React 19")
-        # provenance headers point at each source file relative to cwd
-        assert f"## {os.path.join('..', '..', 'AGENTS.md')}" in result
-        assert f"## {os.path.join('..', 'AGENTS.md')}" in result
+        # provenance headers point at each source file relative to cwd, POSIX-separated on every host
+        assert "## ../../AGENTS.md" in result
+        assert "## ../AGENTS.md" in result
         assert "## AGENTS.md" in result
 
     def test_agents_md_chain_skips_gaps(self, tmp_path):
@@ -653,7 +653,7 @@ class TestFindHermesMd:
         with patch("agent.prompt_builder._find_git_root", return_value=None):
             assert _find_hermes_md(cwd) is None
 
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses directory permissions")
+    @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="POSIX directory permissions (chmod is a no-op on Windows; root bypasses them)")
     def test_unreadable_cwd_is_treated_as_not_found(self, tmp_path):
         """A cwd the process cannot stat yields "no context file" instead of a PermissionError
         escaping prompt construction and taking down every surface sharing the gateway (#112430:
@@ -695,7 +695,7 @@ class TestFindGitRoot:
 
 
 class TestCursorrulesCandidates:
-    @pytest.mark.skipif(os.geteuid() == 0, reason="root bypasses directory permissions")
+    @pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="POSIX directory permissions (chmod is a no-op on Windows; root bypasses them)")
     def test_unreadable_cwd_is_treated_as_absent(self, tmp_path):
         """Same crash shape as ``_find_hermes_md``: ``.is_dir()`` on ``<cwd>/.cursor/rules`` inside an
         unreadable cwd must not raise; a readable sibling project still yields its rules."""

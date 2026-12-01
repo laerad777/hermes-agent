@@ -12,6 +12,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+# systemd system-scope units + ``sudo -n`` elevation exist only on Linux (``os.geteuid`` is absent on Windows).
+pytestmark = pytest.mark.linux_only
+
 
 @pytest.fixture
 def unprivileged(monkeypatch):

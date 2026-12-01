@@ -561,7 +561,9 @@ def _open_private_append(path: Path, *, strict_chmod: bool) -> int:
     file (failure fatal iff ``strict_chmod``).  Raises OSError; caller owns the fd."""
     fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_APPEND | _O_NOFOLLOW, 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        # os.fchmod is POSIX-only before Python 3.13; NTFS has no mode bits to tighten anyway.
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
     except OSError:
         if strict_chmod:
             os.close(fd)

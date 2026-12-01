@@ -33,12 +33,15 @@ def _translate_acp_cwd(cwd: str) -> str:
 def _normalize_cwd_for_compare(cwd: str | None) -> str:
     expanded = os.path.expanduser(str(cwd or ".").strip() or ".")
 
-    # Windows drive paths -> WSL mount form so history filters match across hosts.
-    translated = windows_path_to_wsl(expanded)
-    if translated is not None:
-        expanded = translated
-    elif re.match(r"^/mnt/[A-Za-z]/", expanded):
-        expanded = f"/mnt/{expanded[5].lower()}/{expanded[7:]}"
+    # Windows drive paths -> WSL mount form so history filters match across hosts. Native Windows
+    # keeps its drive paths: ``/mnt/<drive>`` does not exist there, and realpath would turn it
+    # into ``C:\mnt\c\...``, breaking symlink-alias resolution for every cwd.
+    if os.name != "nt":
+        translated = windows_path_to_wsl(expanded)
+        if translated is not None:
+            expanded = translated
+        elif re.match(r"^/mnt/[A-Za-z]/", expanded):
+            expanded = f"/mnt/{expanded[5].lower()}/{expanded[7:]}"
 
     # realpath resolves symlink aliases (macOS ``/var`` vs ``/private/var``, ``/tmp`` vs
     # ``/private/tmp``) that otherwise drop a workspace's own sessions; it is lexical

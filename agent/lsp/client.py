@@ -189,6 +189,11 @@ class LSPClient:
         return self._state
 
     @property
+    def cwd(self) -> str:
+        """Working directory the server process was spawned in."""
+        return self._cwd
+
+    @property
     def is_running(self) -> bool:
         return self._state == "running" and self._connection_is_open()
 
@@ -287,6 +292,9 @@ class LSPClient:
             return ""
         if code < 0:
             return f"server exited on signal {-code}"
+        if os.name == "nt" and code >= 0xC0000000:
+            # Windows has no signals: abort()/fast-fail/access violations surface as NTSTATUS codes.
+            return f"server crashed with status 0x{code:08X}"
         return f"server exited with code {code}"
 
     def failure_details(self) -> str:

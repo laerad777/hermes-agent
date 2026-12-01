@@ -370,9 +370,20 @@ def _git_is_trampoline(git_cmd: list) -> bool:
     report False so a probe failure can't block an update.
 
     Git for Windows ships two ~46KB shims (``bin\\git.exe``, ``cmd\\git.exe``) that re-exec the real
-    ``mingw64\\libexec\\git-core\\git.exe``. See #87876.
+    ``<runtime>\\libexec\\git-core\\git.exe`` (see :data:`_GIT_RUNTIME_DIRS`). See #87876.
     """
     return _probe_fork_bomb(git_cmd) is True
+
+
+# MSYS2 runtime dir holding ``libexec\git-core`` in a Git-for-Windows tree: ``mingw64`` in older x64
+# releases, ``ucrt64`` since x64 moved to the UCRT runtime (2.5x; ``mingw64`` then keeps only a few
+# helpers), ``clangarm64`` on ARM64.
+_GIT_RUNTIME_DIRS = ("mingw64", "ucrt64", "clangarm64")
+
+
+def _git_core_candidates(git_root: Path) -> list:
+    """Every ``git-core/git.exe`` location a Git-for-Windows install rooted at *git_root* may use."""
+    return [git_root / runtime / "libexec" / "git-core" / "git.exe" for runtime in _GIT_RUNTIME_DIRS]
 
 
 def _portable_git_candidates() -> list:
@@ -386,7 +397,8 @@ def _portable_git_candidates() -> list:
     from hermes_cli.update_cmd import get_default_hermes_root, get_hermes_home
     candidates = []
     with suppress(Exception):
-        candidates += [root / "git" / "mingw64" / "libexec" / "git-core" / "git.exe" for root in (get_default_hermes_root(), Path(get_hermes_home()))]
+        for root in (get_default_hermes_root(), Path(get_hermes_home())):
+            candidates += _git_core_candidates(root / "git")
     return candidates
 
 
@@ -396,12 +408,12 @@ def _locate_real_git() -> Optional[Path]:
     fetch-failure ZIP fallback handle it. A failed probe (None) disqualifies a candidate like a guard hit.
 
     The trampoline symptom is PATH-level: ``bin\\git.exe`` / ``cmd\\git.exe`` (both ~46KB shims) fail to
-    re-exec git-core, while the real binary at ``mingw64\\libexec\\git-core\\git.exe`` (≈4.4MB) works when
+    re-exec git-core, while the real binary at ``<runtime>\\libexec\\git-core\\git.exe`` (≈4.4MB) works when
     invoked directly (#87876).
     """
     candidates = [
-        Path(r"C:\Program Files\Git\mingw64\libexec\git-core\git.exe"),
-        Path(r"C:\Program Files (x86)\Git\mingw64\libexec\git-core\git.exe"),
+        *_git_core_candidates(Path(r"C:\Program Files\Git")),
+        *_git_core_candidates(Path(r"C:\Program Files (x86)\Git")),
     ] + _portable_git_candidates()
     return next((c for c in candidates if c.exists() and _probe_fork_bomb([str(c)]) is False), None)
 

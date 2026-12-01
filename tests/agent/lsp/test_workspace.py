@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,7 @@ def test_resolve_workspace_for_file_uses_cwd_first(tmp_path: Path, monkeypatch):
     assert gated is True
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot delete a directory that is a live process's cwd")
 def test_resolve_workspace_for_file_survives_deleted_cwd(tmp_path: Path, monkeypatch):
     """A removed process cwd must read as "no anchor", not raise — the LSP
     workspace resolver runs inside a write tool and must never break a write
@@ -94,6 +96,7 @@ def test_resolve_workspace_for_file_survives_deleted_cwd(tmp_path: Path, monkeyp
 
 def test_normalize_path_expands_tilde(monkeypatch):
     monkeypatch.setenv("HOME", "/home/user")
+    monkeypatch.setenv("USERPROFILE", "/home/user")  # Windows expanduser reads USERPROFILE, not HOME
     p = normalize_path("~/x.py")
     assert p == os.path.abspath("/home/user/x.py")
 

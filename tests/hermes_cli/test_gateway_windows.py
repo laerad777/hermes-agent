@@ -50,7 +50,21 @@ def test_exec_schtasks_round_trips_non_ascii_task_argument_live(monkeypatch):
     `scheduled_task_drift` needs the exact characters back (#116193)."""
     monkeypatch.setattr(gateway_windows.locale, "getpreferredencoding", lambda *a, **k: "utf-8")
     task = f"Hermes_Test_{os.getpid()}"
-    marker = "Zo\u00eb"  # ë: one byte in every Western OEM/ANSI code page, invalid as a lone UTF-8 byte
+    # A non-ASCII marker the host's code pages can represent (schtasks itself best-fits anything else, e.g.
+    # ë -> e on a Korean cp949 host): ë on Western pages, Hangul/kana on CJK ones — never valid lone UTF-8.
+    import ctypes
+
+    pages = [f"cp{ctypes.windll.kernel32.GetACP()}", f"cp{ctypes.windll.kernel32.GetOEMCP()}"]
+
+    def _representable(text: str) -> bool:
+        try:
+            return all(text.encode(page).decode(page) == text for page in pages)
+        except (LookupError, UnicodeError):
+            return False
+
+    marker = next((m for m in ("Zo\u00eb", "\ud55c\uae00", "\u65e5\u672c") if _representable(m)), None)
+    if marker is None:
+        pytest.skip(f"no non-ASCII test marker representable in {pages}")
     created = subprocess.run(
         ["schtasks", "/Create", "/F", "/TN", task, "/SC", "ONLOGON", "/TR", f'wscript.exe //B "C:\\{marker}\\x.vbs"'],
         capture_output=True, timeout=30,

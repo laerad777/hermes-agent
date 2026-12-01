@@ -341,6 +341,7 @@ def test_subprocess_env_strips_unrelated_secrets(hermes_home, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits are not enforced on NTFS")
 def test_ca_key_created_with_0o600(hermes_home, monkeypatch):
     """The CA private key must NEVER exist on disk with default umask
     permissions, even transiently.  Fix: open with explicit mode=0o600
@@ -380,10 +381,12 @@ def test_ensure_audit_log_creates_with_0o600(hermes_home, tmp_path):
     audit = tmp_path / "audit.log"
     ip.ensure_audit_log(audit)
     assert audit.exists()
-    mode = audit.stat().st_mode & 0o777
-    assert mode == 0o600
+    if sys.platform != "win32":  # POSIX mode bits are not enforced on NTFS
+        mode = audit.stat().st_mode & 0o777
+        assert mode == 0o600
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits are not enforced on NTFS")
 def test_ensure_audit_log_tightens_existing_perms(hermes_home, tmp_path):
     audit = tmp_path / "audit.log"
     audit.write_text("preexisting content\n")
@@ -398,6 +401,7 @@ def test_ensure_audit_log_tightens_existing_perms(hermes_home, tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits are not enforced on NTFS")
 def test_proxy_state_dir_is_0o700(hermes_home):
     state = ip._proxy_state_dir()
     mode = state.stat().st_mode & 0o777
@@ -492,7 +496,8 @@ def test_ensure_management_token_persists_and_is_stable(hermes_home):
     assert t1.startswith("hermes-mgmt-")
     p = ip._proxy_state_dir() / "management.token"
     assert p.exists()
-    assert (p.stat().st_mode & 0o777) == 0o600
+    if sys.platform != "win32":  # POSIX mode bits are not enforced on NTFS
+        assert (p.stat().st_mode & 0o777) == 0o600
 
 
 

@@ -4,6 +4,7 @@ lets the desktop card pick a code-specific action instead of a blind Retry.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -112,7 +113,8 @@ def test_persistence_failure_default_copy_is_actionable_and_profile_aware(monkey
     monkeypatch.setenv("HERMES_HOME", "/srv/hermes-profile")
     text = TurnExplainersMixin._format_turn_completion_explanation("session_persistence_failed", "replaced")
     assert "hermes gateway stop" in text and "hermes doctor" in text
-    assert "~/.hermes" not in text and "/srv/hermes-profile" in text
+    # An absolute home outside ``~`` renders natively (``\srv\hermes-profile`` on Windows).
+    assert "~/.hermes" not in text and str(Path("/srv/hermes-profile")) in text
     assert "manifest" not in text  # the runbook stays in logger.error at hermes_state
 
 

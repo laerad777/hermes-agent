@@ -34,8 +34,10 @@ __all__ = [
     "run_bounded_async", "run_bounded_sync", "kill_process_tree",
 ]
 
-# One year: semantically "unbounded" yet far below any platform time_t limit (#83220).
-MAX_SAFE_TIMEOUT_S = 31_536_000.0
+# One year: semantically "unbounded" yet far below any platform time_t limit (#83220) — capped at
+# threading.TIMEOUT_MAX, which is only ~49.7 days on Windows (DWORD milliseconds): a one-year clamp made
+# ``Lock.acquire(timeout=...)`` raise OverflowError there.
+MAX_SAFE_TIMEOUT_S = min(31_536_000.0, threading.TIMEOUT_MAX)
 
 # Grace after a deadline fires before concluding the loop thread is blocked and dumping stacks.
 _LOOP_BLOCKED_DUMP_GRACE_S = 5.0
