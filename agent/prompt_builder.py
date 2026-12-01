@@ -1580,7 +1580,7 @@ def _hermes_md_candidates(cwd_path: Path) -> list[tuple[str, Path, str]]:
     path = _find_hermes_md(cwd_path)
     if path is None:
         return []
-    label = str(path.relative_to(cwd_path)) if path.is_relative_to(cwd_path) else path.name
+    label = path.relative_to(cwd_path).as_posix() if path.is_relative_to(cwd_path) else path.name
     return [(label, path, _read_context_file(path))]
 
 
@@ -1605,7 +1605,8 @@ def _agents_md_candidates(cwd_path: Path) -> list[tuple[str, Path, str]]:
             if not _exists_or_denied(candidate):
                 continue
             content = _read_context_file(candidate)
-            label = name if directory == cwd_resolved else os.path.relpath(candidate, cwd_resolved)
+            # POSIX separators: the label is model/user-facing (``## ../AGENTS.md``) and must not vary by host.
+            label = name if directory == cwd_resolved else Path(os.path.relpath(candidate, cwd_resolved)).as_posix()
             found.append((label, candidate, content))
             if content:
                 break  # first name match wins per directory

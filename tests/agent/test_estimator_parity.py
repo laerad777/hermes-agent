@@ -328,3 +328,4 @@ class TestNoProgressDeadLoopBreaker:
                 "no_progress must arm the per-session backoff — otherwise "
                 "the dead loop re-fires a full aux summarization every turn"
             )
+            db.close()  # Windows cannot delete the temp dir while the SQLite file is open

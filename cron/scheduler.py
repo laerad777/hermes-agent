@@ -3822,7 +3822,9 @@ def _worktree_maintenance_repos() -> List[str]:
                     capture_output=True, text=True, encoding="utf-8",
                     errors="replace", timeout=5, cwd=workdir)
                 if probe.returncode == 0 and probe.stdout.strip():
-                    repos.add(probe.stdout.strip())
+                    # Native form: git prints ``C:/...`` on Windows, which would never dedupe against
+                    # the install root above (``C:\...``) and would prune the same repo twice.
+                    repos.add(str(Path(probe.stdout.strip())))
             except Exception:
                 continue
 

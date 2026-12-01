@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import time
 from types import SimpleNamespace
 import pytest
@@ -272,7 +273,7 @@ class TestSymlinkAliasNormalization:
         # exactly as the old normpath comparison did.
         assert acp_session._normalize_cwd_for_compare(
             "/nonexistent-hermes-test/x/../y"
-        ) == "/nonexistent-hermes-test/y"
+        ) == os.path.abspath("/nonexistent-hermes-test/y")  # drive-qualified on Windows
 
     def test_list_sessions_matches_symlink_alias_cwd(self, manager, tmp_path):
         real = tmp_path / "proj"

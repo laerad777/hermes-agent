@@ -517,11 +517,13 @@ class TestContentBearingProgress:
             for _ in range(5):
                 accumulator.feed(keepalive)
                 accumulator.feed(empty_role_chunk)
-        # No substantive payload arrived: the fence must have stayed stale.
-        assert fence.seconds_since_progress() > 0.0
+        # No substantive payload arrived: the fence must have stayed stale. Checked via the touch flag, not
+        # elapsed time: Windows' ~15.6 ms monotonic tick makes ``seconds_since_progress()`` read 0.0 here.
+        assert fence.progress_observed is False
 
         with aux_progress_hook(fence.touch_progress):
             accumulator.feed(_chunk(content="token"))
+        assert fence.progress_observed is True
         assert fence.seconds_since_progress() < 0.05
 
     def test_content_free_frames_still_record_ttfp_timing(self):

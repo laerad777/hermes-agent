@@ -25,6 +25,9 @@ from agent.lsp.servers import (
 
 
 MOCK_SERVER = str(Path(__file__).parent / "_mock_lsp_server.py")
+# Base interpreter, not the venv launcher: on Windows the launcher keeps its own copy of the mock's stdout
+# pipe, so a mock that closes stdout ("clean_eof") never reaches the client as EOF.
+MOCK_PYTHON = sys._base_executable
 
 
 def _install_mock_server(
@@ -45,7 +48,7 @@ def _install_mock_server(
         spawn_count["value"] += 1
         env = {"MOCK_LSP_SCRIPT": scripts[index]}
         return SpawnSpec(
-            command=[sys.executable, MOCK_SERVER],
+            command=[MOCK_PYTHON, MOCK_SERVER],
             workspace_root=root,
             cwd=root,
             env=env,

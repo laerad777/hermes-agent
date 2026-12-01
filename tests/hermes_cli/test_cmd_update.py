@@ -1734,9 +1734,9 @@ class TestGitTrampolineSelfHeal:
         monkeypatch.setattr(update_cmd, "get_hermes_home", lambda: profile_home)
 
         candidates = update_cmd._portable_git_candidates()
-        assert candidates[0] == (
-            root / "git" / "mingw64" / "libexec" / "git-core" / "git.exe"
-        )
-        assert candidates[1] == (
-            profile_home / "git" / "mingw64" / "libexec" / "git-core" / "git.exe"
-        )
+        shared = [c for c in candidates if c.is_relative_to(root / "git")]
+        profile = [c for c in candidates if c.is_relative_to(profile_home / "git")]
+        assert root / "git" / "mingw64" / "libexec" / "git-core" / "git.exe" in shared
+        # Git for Windows >= 2.5x (x64) keeps git-core under ucrt64, not mingw64.
+        assert root / "git" / "ucrt64" / "libexec" / "git-core" / "git.exe" in shared
+        assert profile and candidates == shared + profile

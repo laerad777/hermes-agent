@@ -50,8 +50,10 @@ def _mint(command: str, label: str) -> tuple[str, Optional[float]]:
     from tools.environments.local import served_profile_child_env
 
     try:
+        # errors="replace": a helper's non-UTF-8 output (e.g. a cp949 ``cmd.exe`` error on Windows) must not
+        # kill subprocess's reader thread and surface as a misleading "produced no output".
         completed = subprocess.run(
-            command, shell=True, capture_output=True, text=True, timeout=_MINT_TIMEOUT_SECONDS,
+            command, shell=True, capture_output=True, text=True, errors="replace", timeout=_MINT_TIMEOUT_SECONDS,
             env=served_profile_child_env(inherit_credentials=True),
         )
     except subprocess.TimeoutExpired as exc:

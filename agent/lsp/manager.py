@@ -635,11 +635,16 @@ class LSPService:
         """Shared teardown primitive for :meth:`release_workspace` and the reaper.
 
         Clients whose every workspace folder ``is_gone`` are detached under ``_state_lock`` and shut down;
-        multi-root clients that still serve other folders only drop the gone ones.  Returns the number of
-        clients shut down.
+        multi-root clients that still serve other folders only drop the gone ones — except on Windows when
+        the process was spawned inside a gone root: Windows refuses to delete a live process's cwd, so the
+        shared server would make ``git worktree remove`` fail halfway.  It respawns for the rest on demand.
+        Returns the number of clients shut down.
         """
+        def _dead(client: LSPClient) -> bool:
+            return all(map(is_gone, client.workspace_folders)) or (os.name == "nt" and is_gone(client.cwd))
+
         with self._state_lock:
-            dead_keys = [key for key, c in self._clients.items() if all(map(is_gone, c.workspace_folders))]
+            dead_keys = [key for key, c in self._clients.items() if _dead(c)]
             clients = [self._clients.pop(key) for key in dead_keys]
             for key in dead_keys:
                 self._last_used.pop(key, None)

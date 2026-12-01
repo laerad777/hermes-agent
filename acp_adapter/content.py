@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -71,7 +72,7 @@ _IMAGE_SUFFIX_MIME = {
 
 def _path_from_file_uri(uri: str) -> Path | None:
     """Local file URI/path from an ACP client -> readable Path (None for non-file URIs).
-    Windows drive forms (Zed via wsl.exe) become ``/mnt/<drive>/...``."""
+    Windows drive forms (Zed via wsl.exe) become ``/mnt/<drive>/...`` except on native Windows."""
     raw = (uri or "").strip()
     if not raw:
         return None
@@ -91,7 +92,11 @@ def _path_from_file_uri(uri: str) -> Path | None:
         drive, rest = path_text[0], path_text[2:]
     else:
         return Path(path_text)
-    return Path("/mnt") / drive.lower() / rest.lstrip("/\\").replace("\\", "/")
+    rest = rest.lstrip("/\\")
+    if os.name == "nt":
+        # Native Windows reads drive paths directly; ``/mnt/<drive>`` only exists under WSL.
+        return Path(f"{drive}:/{rest}")
+    return Path("/mnt") / drive.lower() / rest.replace("\\", "/")
 
 
 def _decode_text_bytes(data: bytes, mime_type: str | None) -> str | None:

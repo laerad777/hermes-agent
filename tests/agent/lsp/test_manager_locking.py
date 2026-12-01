@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 
 import agent.lsp.manager as manager
 from agent.lsp.manager import LSPService
@@ -86,13 +87,17 @@ def test_delta_baseline_is_capped_by_write_recency(monkeypatch):
 
     service._delta_baseline = _LockedDict()
     cap = manager._DELTA_BASELINE_CAP
+
+    def p(name: str) -> str:  # baseline keys are absolute: ``C:\repo\...`` on Windows
+        return os.path.abspath(f"/repo/{name}")
+
     for i in range(cap):
-        service.snapshot_baseline(f"/repo/f{i}.py")
+        service.snapshot_baseline(p(f"f{i}.py"))
     server_diags.append({"message": "rewritten"})
-    assert service._apply_delta("/repo/f0.py", [{"message": "rewritten"}], None) == [{"message": "rewritten"}]
+    assert service._apply_delta(p("f0.py"), [{"message": "rewritten"}], None) == [{"message": "rewritten"}]
     server_diags.clear()
-    service.snapshot_baseline("/repo/new.py")
+    service.snapshot_baseline(p("new.py"))
     assert len(service._delta_baseline) == cap
-    assert "/repo/f1.py" not in service._delta_baseline
-    assert service._delta_baseline["/repo/f0.py"] == [{"message": "rewritten"}]
-    assert "/repo/new.py" in service._delta_baseline
+    assert p("f1.py") not in service._delta_baseline
+    assert service._delta_baseline[p("f0.py")] == [{"message": "rewritten"}]
+    assert p("new.py") in service._delta_baseline
